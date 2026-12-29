@@ -74,6 +74,49 @@ function stepNote(lang, st) {
   return st.noteEn || st.noteKo || "";
 }
 
+/* ---------------- centers (적용 센터) ----------------
+   Two centers: Miryang (all pre-existing documents) and Jiaxing plant.
+   centerKeyOf infers from legacy free-text center fields so old documents
+   and old local/shared overrides classify correctly without migration. */
+const CENTERS = [
+  { key: "miryang", ko: "밀양 자동화센터", zh: "密阳自动化中心", en: "Miryang Auto Center" },
+  { key: "jiaxing", ko: "자싱공장", zh: "嘉兴工厂", en: "Jiaxing Plant" },
+];
+function centerKeyOf(item) {
+  if (!item) return "miryang";
+  if (item.centerKey === "jiaxing" || item.centerKey === "miryang") return item.centerKey;
+  const txt = [item.centerKo, item.centerZh, item.centerEn].filter(Boolean).join(" ");
+  if (/자싱|嘉兴|Jiaxing/i.test(txt)) return "jiaxing";
+  return "miryang";
+}
+function centerLabel(lang, item) {
+  const c = CENTERS.find((x) => x.key === centerKeyOf(item)) || CENTERS[0];
+  return t(lang, c.zh, c.ko, c.en);
+}
+
+/* ---------------- edit history ----------------
+   item.history = [{ at: ISO timestamp }, ...] appended on every save and
+   shared with the document, so everyone sees when it was modified. */
+function historyOf(item) {
+  return item && Array.isArray(item.history) ? item.history.filter((h) => h && h.at) : [];
+}
+function lastHistoryAt(item) {
+  const h = historyOf(item);
+  return h.length ? h[h.length - 1].at : null;
+}
+function fmtDateTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso || "");
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function fmtTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 const languages = [
   { key: "ko", label: "한국어", short: "한" },
   { key: "zh", label: "中文", short: "中" },
@@ -1412,7 +1455,7 @@ function BriefingPanel({ lang, item, allItems, onOpenDetail, onOpenSimulator }) 
         [{item.code}] {t(lang, item.titleZh, item.titleKo, item.titleEn || item.titleKo)}
       </h3>
       <p className="mt-1 text-xs text-slate-400">
-        SOP · {t(lang, cat?.zh, cat?.ko, cat?.en)} · {t(lang, item.centerZh, item.centerKo, item.centerEn || item.centerKo)}
+        SOP · {t(lang, cat?.zh, cat?.ko, cat?.en)} · {centerLabel(lang, item)}
       </p>
       <p className="mt-3 text-sm leading-6 text-slate-600">{renderLinkedText(t(lang, item.descZh, item.descKo, item.descEn || item.descKo), lang, allItems, onOpenDetail)}</p>
 
@@ -1444,6 +1487,12 @@ function BriefingPanel({ lang, item, allItems, onOpenDetail, onOpenSimulator }) 
       <div className="mt-4 space-y-1 text-xs text-slate-400">
         <p>{t(lang, "编写·修改", "작성·수정", "Author")} · {t(lang, "管理员", "관리자", "Admin")}</p>
         <p>{t(lang, "修订日", "개정일", "Revised")} · {item.revised}</p>
+        {historyOf(item).slice(-3).reverse().map((h, hi) => (
+          <p key={hi} className="flex items-center gap-1.5">
+            <Clock size={11} className="shrink-0" />
+            {t(lang, "修改", "수정", "Edited")} · {fmtDateTime(h.at)}
+          </p>
+        ))}
       </div>
 
       {item.hasSimulator ? (
@@ -1507,30 +1556,49 @@ function saveLs(key, value) {
   }
 }
 const DRAFT_KEY_PREFIX = "sop-draft-v1-";
-/* Shared publishing: Netlify Function + Netlify Blobs (netlify/functions/docs.mjs).
-   Reads are open; writes need the shared edit code (server env var
-   SOP_EDIT_CODE — never in this code). localStorage stays as offline cache.
-   Every failure is surfaced; success is claimed only on a real 200. */
+/* Shared documents: Netlify Function + Netlify Blobs (netlify/functions/docs.mjs).
+   No edit code — every save is automatically shared so everyone opening the
+   site sees the same documents and their edit history. localStorage stays
+   as offline cache. Every failure is surfaced; success is claimed only on
+   a real 200. */
 const SHARED_API = "/api/docs";
-const EDIT_CODE_KEY = "sop-edit-code-session";
 async function fetchSharedDocs() {
   const res = await fetch(SHARED_API, { headers: { accept: "application/json" } });
-  if (res.status === 501) return { status: "unconfigured", overrides: {} };
   if (!res.ok) throw new Error("shared fetch " + res.status);
   const data = await res.json();
   return { status: "online", overrides: (data && data.overrides) || {}, updatedAt: data && data.updatedAt };
 }
-async function publishSharedDoc(doc, editCode) {
+async function publishSharedDoc(doc) {
   const res = await fetch(SHARED_API, {
     method: "PUT",
-    headers: { "content-type": "application/json", "x-edit-code": editCode || "" },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ doc }),
   });
-  if (res.status === 401 || res.status === 403) return { ok: false, reason: "bad-code" };
-  if (res.status === 501) return { ok: false, reason: "unconfigured" };
   if (!res.ok) return { ok: false, reason: "http-" + res.status };
   const data = await res.json().catch(() => ({}));
   return { ok: true, overrides: (data && data.overrides) || null, updatedAt: data && data.updatedAt };
+}
+async function deleteSharedDoc(code) {
+  const res = await fetch(SHARED_API, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!res.ok) return { ok: false, reason: "http-" + res.status };
+  const data = await res.json().catch(() => ({}));
+  return { ok: true, overrides: (data && data.overrides) || null };
+}
+/* Merge shared + local overrides per document, newest edit wins (by last
+   history timestamp), so a colleague's newer shared edit is not shadowed
+   by a stale local cache and vice versa. */
+function mergeOverrides(shared, local) {
+  const out = { ...(shared || {}) };
+  Object.keys(local || {}).forEach((code) => {
+    const sAt = lastHistoryAt(out[code]);
+    const lAt = lastHistoryAt(local[code]);
+    if (!out[code] || (lAt && (!sAt || lAt > sAt))) out[code] = local[code];
+  });
+  return out;
 }
 function defaultSysFor(item) {
   return item && item.category === "system" ? "SAP" : "WMS";
@@ -1768,6 +1836,88 @@ function FlowArrow() {
     </div>
   );
 }
+/* Red branch arrow from a main step out to its exception box(es):
+   horizontal on desktop, pointing down when stacked on mobile. */
+function ExcBranchArrow() {
+  return (
+    <div className="flex items-center justify-center py-1 text-red-400" aria-hidden="true">
+      <span className="hidden h-0.5 w-5 rounded bg-red-300 md:block" />
+      <ChevronRight size={18} strokeWidth={3} className="-ml-1.5 hidden md:block" />
+      <ChevronDown size={18} strokeWidth={3} className="md:hidden" />
+    </div>
+  );
+}
+/* Flowchart shared by detail + edit views: main flow top to bottom; each
+   exception sits beside its linked main step with a red branch arrow
+   pointing from that step to the exception. Unlinked exceptions collect
+   at the end. On mobile the exception stacks under its step. */
+function FlowChart({ lang, steps, stepIdx, onSelect, item }) {
+  const all = (steps || []).map((s, i) => ({ s, i }));
+  const main = all.filter(({ s }) => !s.exc);
+  const excAll = all.filter(({ s }) => s.exc);
+  const hasExc = excAll.length > 0;
+  const excNum = new Map(excAll.map(({ i }, j) => [i, j + 1]));
+  const pad = (n) => String(n).padStart(2, "0");
+  const linkedTo = (n) => excAll.filter(({ s }) => s.excFor === n);
+  const unlinked = excAll.filter(({ s }) => !s.excFor || s.excFor < 1 || s.excFor > main.length);
+  const excLabel = (s, i) =>
+    t(
+      lang,
+      `例外 ${pad(excNum.get(i))}${s.excFor ? ` · 关联步骤 ${pad(s.excFor)}` : ""}`,
+      `예외 ${pad(excNum.get(i))}${s.excFor ? ` · 연결 단계 ${pad(s.excFor)}` : ""}`,
+      `Exception ${pad(excNum.get(i))}${s.excFor ? ` · Step ${pad(s.excFor)}` : ""}`
+    );
+  const rowCls = hasExc ? "grid items-center gap-x-1 md:grid-cols-[1fr_34px_220px]" : "";
+  const excNode = ({ s, i }) => (
+    <FlowStepNode key={i} lang={lang} s={s} i={i} num={excLabel(s, i)} compact excColumn selected={i === stepIdx} item={item} onClick={() => onSelect(i)} />
+  );
+  return (
+    <div>
+      {hasExc && (
+        <p className="mb-2 text-center text-[11px] font-black text-red-500">
+          {t(lang, "例外情况（红色箭头 = 从对应步骤分出的异常分支）", "예외 (빨간 화살표 = 해당 단계에서 분기)", "Exceptions (red arrow = branch from its step)")}
+        </p>
+      )}
+      <div className={rowCls}>
+        <div className="flex justify-center">
+          <div className="rounded-full bg-[#232C3D] px-10 py-2.5 text-sm font-black text-white">
+            {t(lang, "开始", "시작", "Start")}
+          </div>
+        </div>
+        {hasExc && <div />}
+        {hasExc && <div />}
+      </div>
+      {main.map(({ s, i }, j) => {
+        const linked = linkedTo(j + 1);
+        return (
+          <React.Fragment key={i}>
+            <div className={rowCls}>
+              <div className="flex justify-center"><FlowArrow /></div>
+              {hasExc && <div />}
+              {hasExc && <div />}
+            </div>
+            <div className={rowCls}>
+              <div className="flex justify-center">
+                <FlowStepNode lang={lang} s={s} i={i} num={pad(j + 1)} selected={i === stepIdx} item={item} onClick={() => onSelect(i)} />
+              </div>
+              {hasExc && <div>{linked.length > 0 && <ExcBranchArrow />}</div>}
+              {hasExc && <div className="flex flex-col gap-2">{linked.map(excNode)}</div>}
+            </div>
+          </React.Fragment>
+        );
+      })}
+      {unlinked.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
+          <p className="text-center text-xs font-black text-amber-700">{t(lang, "例外情况（未关联步骤）", "예외 (연결 단계 없음)", "Exceptions (unlinked)")}</p>
+          <p className="mt-1 text-center text-[11px] leading-4 text-amber-600/80">
+            {t(lang, "出问题时才走的分支，不占主流程编号。", "문제가 생겼을 때만 진행하는 분기로, 주 흐름 번호를 차지하지 않습니다.", "Branches taken only when something goes wrong — they don't take main-flow numbers.")}
+          </p>
+          <div className="mx-auto mt-3 flex max-w-[220px] flex-col gap-2">{unlinked.map(excNode)}</div>
+        </div>
+      )}
+    </div>
+      );
+}
 
 /* ---------------- SOP edit modal (PR Desk SOP 수정) ---------------- */
 function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSave, onReset, notify }) {
@@ -1777,8 +1927,10 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
     titleZh: "",
     titleEn: "",
     category: "operation",
-    centerKo: "미지정",
-    centerZh: "未指定",
+    centerKey: "miryang",
+    centerKo: "밀양 자동화센터",
+    centerZh: "密阳自动化中心",
+    centerEn: "Miryang Auto Center",
     docType: "SOP",
     importance: "Medium",
     prepKo: "",
@@ -1799,8 +1951,10 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
     titleZh: src.titleZh || "",
     titleEn: src.titleEn || "",
     category: src.category || "operation",
-    centerKo: src.centerKo || "미지정",
-    centerZh: src.centerZh || "未指定",
+    centerKey: centerKeyOf(src),
+    centerKo: src.centerKo || "밀양 자동화센터",
+    centerZh: src.centerZh || "密阳自动化中心",
+    centerEn: src.centerEn || "Miryang Auto Center",
     docType: src.docType || "SOP",
     importance: src.importance || "Medium",
     prepKo: src.prepKo || "",
@@ -1913,7 +2067,7 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
     set({ steps: draft.steps.filter((_, j) => j !== stepIdx) });
     setStepIdx(Math.max(0, stepIdx - 1));
   };
-  const doSave = async (mode) => {
+  const doSave = async () => {
     if (saving) return;
     if (!draft.titleKo.trim() && !draft.titleZh.trim()) {
       setSaveError(t(lang, "保存失败：请填写标题（中文或韩文至少一项）", "저장 실패: 제목을 입력하세요 (중국어 또는 한국어 중 하나)", "Save failed: enter a title (Chinese or Korean)"));
@@ -1927,24 +2081,34 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
     }
     setSaving(true);
     setSaveError("");
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const center = CENTERS.find((c) => c.key === draft.centerKey) || CENTERS[0];
     const out = {
       ...item,
       ...draft,
       titleKo: draft.titleKo.trim() || draft.titleZh.trim(),
       titleZh: draft.titleZh.trim() || draft.titleKo.trim(),
       titleEn: (draft.titleEn || "").trim(),
+      centerKey: center.key,
+      centerKo: center.ko,
+      centerZh: center.zh,
+      centerEn: center.en,
       tags: draft.tags.filter((tg) => tg.trim()),
       steps: draft.steps.map(cleanStep),
+      revised: `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())}`,
+      history: [...historyOf(item), { at: now.toISOString() }].slice(-50),
       isNew: !!isNew,
     };
-    /* onSave returns false when the local write failed: keep the modal
-       open with everything intact so the user can retry. */
-    const ok = await onSave(out, mode || "local");
+    /* One save action: stored locally AND shared automatically. If the
+       shared write fails, keep the modal open with everything intact so
+       the user can retry — never claim others can see it when they can't. */
+    const res = await onSave(out);
     setSaving(false);
-    if (ok === false) {
-      setSaveError(mode === "shared"
-        ? t(lang, "共享发布失败（原因见上方提示）。内容已保留在本机草稿，可先本地保存后重试。", "공유 게시 실패 (위 안내 참조). 내용은 이 기기 임시본에 유지되며, 로컬 저장 후 재시도하세요.", "Shared publish failed (see notice). Content kept in local draft — save locally and retry.")
-        : t(lang, "保存失败：浏览器本地存储写入失败（可能空间不足）。内容已保留，请导出 JSON 备份后重试。", "저장 실패: 브라우저 로컬 저장소 쓰기 실패 (용량 부족 가능). 내용은 유지되며, JSON 백업 후 다시 시도하세요.", "Save failed: local storage write failed. Your content is kept — export a JSON backup and retry."));
+    if (!res || res.ok === false) {
+      setSaveError(res && res.localOk
+        ? t(lang, "已保存在本机，但共享保存失败，别人还看不到。请检查网络后再次点「保存」。", "이 기기에는 저장됐지만 공유 저장에 실패해 다른 사람은 아직 볼 수 없습니다. 네트워크 확인 후 다시 저장하세요.", "Saved on this device, but shared save failed — others can't see it yet. Check the network and save again.")
+        : t(lang, "保存失败：本机与共享都未保存成功。内容已保留，请重试。", "저장 실패: 로컬·공유 모두 실패했습니다. 내용은 유지되며 다시 시도하세요.", "Save failed locally and shared. Your content is kept — please retry."));
       return;
     }
     clearDraft();
@@ -2009,7 +2173,7 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
                 {isNew && <span className="ml-2 text-sm font-bold text-slate-400">[{draft.code}]</span>}
               </h3>
               <p className="mt-1 text-xs text-slate-400">
-                {t(lang, "「本地保存」只存当前浏览器；「共享发布」发布后其他人也能看到（需编辑码）。", "「로컬 저장」은 이 브라우저만, 「공유 게시」는 다른 사람도 볼 수 있습니다 (편집 코드 필요).", "\"Save Locally\" stays in this browser; \"Publish Shared\" is visible to others (edit code required).")}
+                {t(lang, "保存后自动共享，所有人打开网站都能看到，并记录修改时间。", "저장하면 자동 공유되어 모두가 볼 수 있고, 수정 시간이 기록됩니다.", "Saving shares automatically — everyone sees it, with the edit time recorded.")}
               </p>
             </div>
             <button onClick={requestClose} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:bg-slate-50">
@@ -2046,7 +2210,11 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
                 </div>
                 <div>
                   <label className={labelCls}>{t(lang, "适用中心", "적용 센터", "Center")}</label>
-                  <input value={draft.centerKo} onChange={(e) => set({ centerKo: e.target.value, centerZh: e.target.value })} className={inputCls} placeholder={t(lang, "未指定 / 通用 / 密阳中心等", "미지정 / 공통 / 밀양센터 등", "All / Common / Miryang Center")} />
+                  <select value={draft.centerKey || "miryang"} onChange={(e) => set({ centerKey: e.target.value })} className={inputCls}>
+                    {CENTERS.map((c) => (
+                      <option key={c.key} value={c.key}>{t(lang, c.zh, c.ko, c.en)}</option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className={labelCls}>{t(lang, "开始前准备（每行一项）", "시작 전 준비 (한 줄에 항목·내용)", "Before Start")}</label>
@@ -2167,36 +2335,11 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
                 <span className="ml-auto text-xs text-slate-400">{t(lang, "点选步骤，在右侧编辑", "단계를 선택해 오른쪽에서 수정하세요", "Select a step to edit it on the right")}</span>
               </div>
               <div className="mt-4 grid gap-8 md:grid-cols-[1fr_320px]">
-                <div className={excSteps.length ? "grid items-start gap-6 md:grid-cols-[1fr_220px]" : "flex flex-col items-center"}>
-                  <div className="flex flex-col items-center">
-                    <div className="rounded-full bg-[#232C3D] px-10 py-2.5 text-sm font-black text-white">
-                      {t(lang, "开始", "시작", "Start")}
-                    </div>
-                    {mainSteps.map(({ s, i }, j) => (
-                      <React.Fragment key={i}>
-                        <FlowArrow />
-                        <FlowStepNode lang={lang} s={s} i={i} num={String(j + 1).padStart(2, "0")} selected={i === stepIdx} item={{ category: draft.category }} onClick={() => setStepIdx(i)} />
-                      </React.Fragment>
-                    ))}
-                    {draft.steps.length === 0 && (
-                      <p className="mt-6 text-sm text-slate-400">{t(lang, "还没有步骤：先在上面写一段话并点「生成流程」，或点「添加步骤」。", "아직 단계가 없습니다. 위에서 말로 적고 흐름 생성을 누르거나 단계를 추가하세요.", "No steps yet — describe the flow above and generate, or add a step.")}</p>
-                    )}
-                  </div>
-                  {excSteps.length > 0 && (
-                    <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
-                      <p className="text-center text-xs font-black text-amber-700">{t(lang, "例外情况", "예외", "Exceptions")}</p>
-                      <p className="mt-1 text-center text-[11px] leading-4 text-amber-600/80">
-                        {t(lang, "出问题时才走的分支，不占主流程编号。", "문제가 생겼을 때만 진행하는 분기로, 주 흐름 번호를 차지하지 않습니다.", "Branches taken only when something goes wrong — they don't take main-flow numbers.")}
-                      </p>
-                      <div className="mt-3 flex flex-col items-center">
-                        {excSteps.map(({ s, i }, j) => (
-                          <React.Fragment key={i}>
-                            {j > 0 && <FlowArrow />}
-                            <FlowStepNode lang={lang} s={s} i={i} num={t(lang, `例外 ${String(j + 1).padStart(2, "0")}`, `예외 ${String(j + 1).padStart(2, "0")}`, `Exception ${String(j + 1).padStart(2, "0")}`)} compact excColumn selected={i === stepIdx} item={{ category: draft.category }} onClick={() => setStepIdx(i)} />
-                          </React.Fragment>
-                        ))}
-                      </div>
-                    </div>
+                <div>
+                  {draft.steps.length === 0 ? (
+                    <p className="mt-6 text-center text-sm text-slate-400">{t(lang, "还没有步骤：先在上面写一段话并点「生成流程」，或点「添加步骤」。", "아직 단계가 없습니다. 위에서 말로 적고 흐름 생성을 누르거나 단계를 추가하세요.", "No steps yet — describe the flow above and generate, or add a step.")}</p>
+                  ) : (
+                    <FlowChart lang={lang} steps={draft.steps} stepIdx={stepIdx} onSelect={setStepIdx} item={{ category: draft.category }} />
                   )}
                 </div>
                 <div className="border-l border-slate-100 pl-6">
@@ -2429,19 +2572,16 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
               )}
               <span className="hidden text-[11px] text-slate-400 sm:inline">
                 {draftRestored
-                  ? t(lang, "已恢复草稿 · 本地保存", "임시본 복원됨 · 로컬 저장", "Draft restored · local save")
-                  : t(lang, "草稿自动保存在本机 · 本地保存", "임시본 자동 저장 (이 기기) · 로컬 저장", "Draft autosaved on this device · local save")}
+                  ? t(lang, "已恢复草稿", "임시본 복원됨", "Draft restored")
+                  : t(lang, "草稿自动保存在本机", "임시본 자동 저장 (이 기기)", "Draft autosaved on this device")}
               </span>
             </div>
             <div className="flex items-center gap-2">
               <button type="button" onClick={requestClose} className="rounded-lg bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-200">
                 {t(lang, "取消", "취소", "Cancel")}
               </button>
-              <button type="button" onClick={() => doSave("local")} disabled={saving} className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-black text-white transition hover:bg-slate-700 disabled:opacity-50">
-                <Save size={14} /> {saving ? t(lang, "保存中…", "저장 중…", "Saving…") : t(lang, "本地保存", "로컬 저장", "Save Locally")}
-              </button>
-              <button type="button" onClick={() => doSave("shared")} disabled={saving} title={t(lang, "发布到共享空间，其他人打开网站也能看到（需编辑码）", "공유 공간에 게시 — 다른 사람도 볼 수 있음 (편집 코드 필요)", "Publish to shared space so others can see it (edit code required)")} className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-black text-white transition hover:opacity-90 disabled:opacity-50" style={{ background: ORANGE }}>
-                <Globe2 size={14} /> {t(lang, "共享发布", "공유 게시", "Publish Shared")}
+              <button type="button" onClick={() => doSave()} disabled={saving} title={t(lang, "保存后自动共享，所有人都能看到", "저장하면 자동 공유되어 모두가 볼 수 있습니다", "Saving shares automatically for everyone")} className="flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-xs font-black text-white transition hover:opacity-90 disabled:opacity-50" style={{ background: ORANGE }}>
+                <Save size={14} /> {saving ? t(lang, "保存中…", "저장 중…", "Saving…") : t(lang, "保存", "저장", "Save")}
               </button>
             </div>
           </div>
@@ -2463,7 +2603,7 @@ function PrintSheet({ lang, item }) {
     <div className="sop-print-sheet" style={{ display: "none" }}>
       <div style={{ borderBottom: "2px solid #232C3D", paddingBottom: 4, marginBottom: 6, display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
         <div style={{ fontSize: 15, fontWeight: 900 }}>[{item.code}] {pick(lang, item, "title")}</div>
-        <div style={{ fontSize: 8, color: "#64748B" }}>{pick(lang, item, "center")} · {L("修订", "개정", "Rev.")} {item.revised} · Miryang AutoOps Portal</div>
+        <div style={{ fontSize: 8, color: "#64748B" }}>{centerLabel(lang, item)} · {L("修订", "개정", "Rev.")} {item.revised} · Miryang AutoOps Portal</div>
       </div>
       <div style={{ fontSize: 8.5, color: "#475569", marginBottom: 6 }}>{pick(lang, item, "desc")}</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "4px 14px" }}>
@@ -2562,8 +2702,8 @@ function SopDetailModal({ lang, item, allItems, favs, onToggleFav, onEdit, isEdi
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs text-slate-400">
-                  {t(lang, cat?.zh, cat?.ko, cat?.en)} · {t(lang, "修订", "개정", "Rev.")} {item.revised}
-                  {isEdited ? ` · ${t(lang, "已在当前浏览器修改", "이 브라우저에서 수정됨", "Edited in this browser")}` : ""}
+                  {t(lang, cat?.zh, cat?.ko, cat?.en)} · {centerLabel(lang, item)} · {t(lang, "修订", "개정", "Rev.")} {item.revised}
+                  {lastHistoryAt(item) ? ` · ${t(lang, "最近修改", "최근 수정", "Last edited")} ${fmtDateTime(lastHistoryAt(item))}` : ""}
                 </p>
                 <h3 className="mt-1 text-2xl font-black text-slate-900">
                   [{item.code}] {t(lang, item.titleZh, item.titleKo, item.titleEn || item.titleKo)}
@@ -2604,36 +2744,8 @@ function SopDetailModal({ lang, item, allItems, favs, onToggleFav, onEdit, isEdi
           <div className="flex-1 overflow-y-auto px-6 py-6">
             {tab === "steps" && (
               <div className="grid gap-8 md:grid-cols-[1fr_320px]">
-                {/* flowchart: main flow + exceptions in their own right column (PR Desk) */}
-                <div className={excSteps.length ? "grid items-start gap-6 md:grid-cols-[1fr_220px]" : "flex flex-col items-center"}>
-                  <div className="flex flex-col items-center">
-                    <div className="rounded-full bg-[#232C3D] px-10 py-2.5 text-sm font-black text-white">
-                      {t(lang, "开始", "시작", "Start")}
-                    </div>
-                    {mainSteps.map(({ s, i }, j) => (
-                      <React.Fragment key={i}>
-                        <FlowArrow />
-                        <FlowStepNode lang={lang} s={s} i={i} num={String(j + 1).padStart(2, "0")} selected={i === stepIdx} item={item} onClick={() => setStepIdx(i)} />
-                      </React.Fragment>
-                    ))}
-                  </div>
-                  {excSteps.length > 0 && (
-                    <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
-                      <p className="text-center text-xs font-black text-amber-700">{t(lang, "例外情况", "예외", "Exceptions")}</p>
-                      <p className="mt-1 text-center text-[11px] leading-4 text-amber-600/80">
-                        {t(lang, "出问题时才走的分支，不占主流程编号。", "문제가 생겼을 때만 진행하는 분기로, 주 흐름 번호를 차지하지 않습니다.", "Branches taken only when something goes wrong — they don't take main-flow numbers.")}
-                      </p>
-                      <div className="mt-3 flex flex-col items-center">
-                        {excSteps.map(({ s, i }, j) => (
-                          <React.Fragment key={i}>
-                            {j > 0 && <FlowArrow />}
-                            <FlowStepNode lang={lang} s={s} i={i} num={t(lang, `例外 ${String(j + 1).padStart(2, "0")}${s.excFor ? ` · 关联步骤 ${String(s.excFor).padStart(2, "0")}` : ""}`, `예외 ${String(j + 1).padStart(2, "0")}${s.excFor ? ` · 연결 단계 ${String(s.excFor).padStart(2, "0")}` : ""}`, `Exception ${String(j + 1).padStart(2, "0")}`)} compact excColumn selected={i === stepIdx} item={item} onClick={() => setStepIdx(i)} />
-                          </React.Fragment>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
+                {/* flowchart: main flow + exceptions branching out with red arrows */}
+                <FlowChart lang={lang} steps={steps} stepIdx={stepIdx} onSelect={setStepIdx} item={item} />
                 {/* step description */}
                 <div className="border-l border-slate-100 pl-6">
                   <p className="text-xs leading-5 text-slate-400">
@@ -2754,17 +2866,22 @@ function SopDetailModal({ lang, item, allItems, favs, onToggleFav, onEdit, isEdi
 
             {tab === "history" && (
               <div className="mx-auto max-w-2xl space-y-3">
+                {historyOf(item).slice().reverse().map((h, hi) => (
+                  <div key={hi} className="flex items-center justify-between rounded-xl border border-orange-200 bg-orange-50/60 px-4 py-3">
+                    <span className="flex items-center gap-2 text-sm font-bold text-orange-700">
+                      <Clock size={14} className="shrink-0" />
+                      {t(lang, "修改", "수정", "Edited")}
+                    </span>
+                    <span className="text-sm font-bold text-orange-500">{fmtDateTime(h.at)}</span>
+                  </div>
+                ))}
                 <div className="flex items-center justify-between rounded-xl border border-slate-100 px-4 py-3">
                   <span className="text-sm font-bold text-slate-700">{t(lang, "修订", "개정", "Revision")}</span>
                   <span className="text-sm text-slate-400">{item.revised} · {t(lang, "管理员", "관리자", "Admin")}</span>
                 </div>
-                {isEdited && (
-                  <div className="flex items-center justify-between rounded-xl border border-orange-200 bg-orange-50/60 px-4 py-3">
-                    <span className="text-sm font-bold text-orange-700">{t(lang, "本地修改", "로컬 수정", "Local edit")}</span>
-                    <span className="text-sm text-orange-500">{t(lang, "仅保存在当前浏览器", "이 브라우저에만 저장됨", "Saved in this browser only")}</span>
-                  </div>
+                {historyOf(item).length === 0 && (
+                  <p className="text-sm text-slate-400">{t(lang, "暂无更多修订记录。", "추가 수정 이력이 없습니다.", "No further revisions.")}</p>
                 )}
-                <p className="text-sm text-slate-400">{t(lang, "暂无更多修订记录。", "추가 수정 이력이 없습니다.", "No further revisions.")}</p>
               </div>
             )}
 
@@ -4628,7 +4745,7 @@ function Simulator({ lang, onBack, notify }) {
 }
 
 /* ---------------- portal view ---------------- */
-function PortalView({ lang, setLang, category, setCategory, query, setQuery, items, allItems, selected, setSelected, onOpenDetail, onOpenSimulator, notify, favs, onToggleFav, onNewDoc, onExportBackup, onImportBackup, sharedStatus, sharedUpdatedAt, onRefreshShared }) {
+function PortalView({ lang, setLang, category, setCategory, centerFilter, setCenterFilter, query, setQuery, items, allItems, selected, setSelected, onOpenDetail, onOpenSimulator, notify, favs, onToggleFav, onNewDoc }) {
   const counts = useMemo(() => {
     const c = {};
     (allItems || []).forEach((x) => { c[x.category] = (c[x.category] || 0) + 1; });
@@ -4652,9 +4769,11 @@ function PortalView({ lang, setLang, category, setCategory, query, setQuery, ite
                 <h1 className="mt-0.5 text-2xl font-black tracking-tight text-slate-900 md:text-3xl">{t(lang, "智能SOP", "스마트SOP", "Smart SOP")}</h1>
               </div>
               <div className="ml-auto flex items-center gap-2">
-                <select className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 outline-none">
-                  <option>{t(lang, "全部中心", "전체 센터", "All Centers")}</option>
-                  <option>{t(lang, "密阳自动化中心", "밀양 자동화센터", "Miryang Auto Center")}</option>
+                <select value={centerFilter} onChange={(e) => setCenterFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 outline-none">
+                  <option value="all">{t(lang, "全部中心", "전체 센터", "All Centers")}</option>
+                  {CENTERS.map((c) => (
+                    <option key={c.key} value={c.key}>{t(lang, c.zh, c.ko, c.en)}</option>
+                  ))}
                 </select>
                 <div className="relative">
                   <button onClick={() => setLangOpen((v) => !v)} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 transition hover:border-orange-200">
@@ -4676,23 +4795,6 @@ function PortalView({ lang, setLang, category, setCategory, query, setQuery, ite
                     </div>
                   )}
                 </div>
-                <button onClick={onExportBackup} title={t(lang, "导出本地文档 JSON 备份", "로컬 문서 JSON 백업 내보내기", "Export local docs JSON backup")} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-600 transition hover:border-orange-200 hover:text-orange-600">
-                  {t(lang, "备份", "백업", "Backup")}
-                </button>
-                <label title={t(lang, "导入 JSON 备份恢复", "JSON 백업 가져오기", "Import JSON backup")} className="cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-600 transition hover:border-orange-200 hover:text-orange-600">
-                  {t(lang, "恢复", "복원", "Restore")}
-                  <input type="file" accept="application/json" className="hidden" onChange={(e) => { onImportBackup(e.target.files && e.target.files[0]); e.target.value = ""; }} />
-                </label>
-                <button onClick={onRefreshShared} title={t(lang, "共享空间状态，点击刷新。共享发布的文档所有人可见；本地保存仅当前浏览器。", "공유 공간 상태, 클릭하여 새로고침. 공유 게시 문서는 모두 볼 수 있고 로컬 저장은 이 브라우저만.", "Shared space status — click to refresh. Shared docs are visible to everyone; local saves stay in this browser.")} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-600 transition hover:border-orange-200 hover:text-orange-600">
-                  <span className="h-2 w-2 rounded-full" style={{ background: sharedStatus === "online" ? "#16A34A" : sharedStatus === "loading" ? "#F59E0B" : "#CBD5E1" }} />
-                  {sharedStatus === "online"
-                    ? t(lang, "共享已连接", "공유 연결됨", "Shared online")
-                    : sharedStatus === "loading"
-                      ? t(lang, "共享连接中", "공유 연결 중", "Connecting")
-                      : sharedStatus === "unconfigured"
-                        ? t(lang, "共享未启用", "공유 미설정", "Shared off")
-                        : t(lang, "共享离线·本地缓存", "공유 오프라인·로컬 캐시", "Offline · local cache")}
-                </button>
                 <button onClick={onNewDoc} className="rounded-lg border px-3.5 py-2 text-sm font-black transition hover:bg-orange-50" style={{ borderColor: ORANGE, color: ORANGE }}>
                   {t(lang, "登记文档", "문서 등록", "New Document")}
                 </button>
@@ -4791,8 +4893,11 @@ function PortalView({ lang, setLang, category, setCategory, query, setQuery, ite
                         <span className="mt-0.5 block text-[11px] font-bold" style={{ color: ORANGE }}>{t(lang, "修订", "개정", "Rev.")}</span>
                       </span>
                     </span>
-                    <span className="text-xs text-slate-400">{t(lang, item.centerZh, item.centerKo, item.centerEn || item.centerKo)}</span>
-                    <span className="text-xs text-slate-400">{item.revised}</span>
+                    <span className="text-xs text-slate-400">{centerLabel(lang, item)}</span>
+                    <span className="text-xs text-slate-400">
+                      {item.revised}
+                      {lastHistoryAt(item) && <span className="block text-[11px] text-slate-300">{fmtTime(lastHistoryAt(item))} {t(lang, "修改", "수정", "edited")}</span>}
+                    </span>
                   </button>
                 );
               })}
@@ -4827,6 +4932,7 @@ function PortalView({ lang, setLang, category, setCategory, query, setQuery, ite
 export default function MiryangAutoOpsPortal() {
   const [lang, setLang] = useState("ko");
   const [category, setCategory] = useState("all");
+  const [centerFilter, setCenterFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(sopItems.find((x) => x.code === "GR01"));
   const [detailItem, setDetailItem] = useState(null);
@@ -4836,23 +4942,14 @@ export default function MiryangAutoOpsPortal() {
   const [favs, setFavs] = useState(() => loadLs(FAV_KEY, []));
   const [overrides, setOverrides] = useState(() => loadLs(OVERRIDE_KEY, {}));
   const [sharedOverrides, setSharedOverrides] = useState({});
-  const [sharedStatus, setSharedStatus] = useState("loading"); // loading|online|offline|unconfigured
-  const [sharedUpdatedAt, setSharedUpdatedAt] = useState(null);
-  const refreshShared = async () => {
-    try {
-      const r = await fetchSharedDocs();
-      setSharedOverrides(r.overrides || {});
-      setSharedUpdatedAt(r.updatedAt || null);
-      setSharedStatus(r.status);
-      return r.status;
-    } catch (e) {
-      setSharedStatus("offline");
-      return "offline";
-    }
-  };
-  useEffect(() => { refreshShared(); }, []);
+  /* Load shared documents on start; failure just means local cache only. */
+  useEffect(() => {
+    fetchSharedDocs()
+      .then((r) => setSharedOverrides(r.overrides || {}))
+      .catch(() => {});
+  }, []);
   const [editItem, setEditItem] = useState(null);
-  const allItems = useMemo(() => applyOverrides(sopItems, { ...sharedOverrides, ...overrides }), [overrides, sharedOverrides]);
+  const allItems = useMemo(() => applyOverrides(sopItems, mergeOverrides(sharedOverrides, overrides)), [overrides, sharedOverrides]);
   useEffect(() => {
     if (selected) {
       const u = allItems.find((x) => x.code === selected.code);
@@ -4874,92 +4971,27 @@ export default function MiryangAutoOpsPortal() {
       return next;
     });
   };
-  const saveEdit = async (edited, mode) => {
-    if (mode === "shared") {
-      let code = "";
-      try { code = window.sessionStorage.getItem(EDIT_CODE_KEY) || ""; } catch (e) {}
-      if (!code) {
-        code = window.prompt(t(lang, "请输入共享编辑码（向管理员索取；只保存在本次浏览器会话）", "공유 편집 코드를 입력하세요 (관리자에게 문의, 이번 세션에만 저장)", "Enter the shared edit code (ask the admin; kept for this browser session only)")) || "";
-        if (!code) return false;
-      }
-      let r;
-      try { r = await publishSharedDoc(edited, code); }
-      catch (e) { r = { ok: false, reason: "network" }; }
-      if (!r.ok) {
-        if (r.reason === "bad-code") {
-          try { window.sessionStorage.removeItem(EDIT_CODE_KEY); } catch (e) {}
-          notify(t(lang, "共享发布失败：编辑码不正确", "공유 게시 실패: 편집 코드가 올바르지 않습니다", "Publish failed: wrong edit code"));
-        } else if (r.reason === "unconfigured") {
-          setSharedStatus("unconfigured");
-          notify(t(lang, "共享发布未启用：需在 Netlify 设置 SOP_EDIT_CODE 环境变量", "공유 게시 미설정: Netlify에 SOP_EDIT_CODE 환경변수 설정 필요", "Shared publishing not enabled: set SOP_EDIT_CODE in Netlify"));
-        } else {
-          notify(t(lang, "共享发布失败：网络或服务器错误，未发布", "공유 게시 실패: 네트워크/서버 오류, 게시되지 않음", "Publish failed: network/server error, not published"));
-        }
-        return false;
-      }
-      try { window.sessionStorage.setItem(EDIT_CODE_KEY, code); } catch (e) {}
-      if (r.overrides) setSharedOverrides(r.overrides);
-      else setSharedOverrides((prev) => ({ ...prev, [edited.code]: edited }));
-      setSharedUpdatedAt(r.updatedAt || new Date().toISOString());
-      setSharedStatus("online");
-      /* also cache locally so this browser works offline */
-      const next = { ...overrides, [edited.code]: edited };
-      if (saveLs(OVERRIDE_KEY, next)) setOverrides(next);
-      setEditItem(null);
-      if (edited.isNew) { setCategory(edited.category); setSelected(edited); }
-      notify(t(lang, "共享发布成功，其他人打开网站即可看到", "공유 게시 완료 — 다른 사람도 볼 수 있습니다", "Published — others can now see it"));
-      return true;
-    }
+  /* One save = local cache + automatic shared publish (no edit code).
+     Returns { ok, localOk } so the editor can keep the modal open and
+     explain honestly when the shared write fails. */
+  const saveEdit = async (edited) => {
     const next = { ...overrides, [edited.code]: edited };
-    if (!saveLs(OVERRIDE_KEY, next)) return false;
-    setOverrides(next);
+    const localOk = saveLs(OVERRIDE_KEY, next);
+    if (localOk) setOverrides(next);
+    let r;
+    try { r = await publishSharedDoc(edited); }
+    catch (e) { r = { ok: false, reason: "network" }; }
+    if (!r.ok) return { ok: false, localOk, reason: r.reason };
+    if (r.overrides) setSharedOverrides(r.overrides);
+    else setSharedOverrides((prev) => ({ ...prev, [edited.code]: edited }));
     setEditItem(null);
-    if (edited.isNew) {
-      setCategory(edited.category);
-      setSelected(edited);
-    }
-    notify(t(lang, "保存成功（本地保存，仅当前浏览器）", "저장 완료 (로컬 저장, 이 브라우저만)", "Saved locally (this browser only)"));
-    return true;
+    if (edited.isNew) { setCategory(edited.category); setSelected(edited); }
+    notify(t(lang, "保存成功，所有人都能看到", "저장 완료 — 모두가 볼 수 있습니다", "Saved — everyone can see it"));
+    return { ok: true, localOk };
   };
-  /* JSON backup: export local overrides / import with duplicate check. */
-  const exportBackup = () => {
-    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), overrides }, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "sop-portal-backup.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-  const importBackup = (file) => {
-    if (!file) return;
-    file.text().then((txt) => {
-      let data;
-      try { data = JSON.parse(txt); } catch (e) {
-        notify(t(lang, "导入失败：不是有效的 JSON 文件", "가져오기 실패: 유효한 JSON 파일이 아닙니다", "Import failed: not valid JSON"));
-        return;
-      }
-      const incoming = data && data.overrides ? data.overrides : data;
-      if (!incoming || typeof incoming !== "object") {
-        notify(t(lang, "导入失败：文件格式不正确", "가져오기 실패: 파일 형식이 올바르지 않습니다", "Import failed: bad format"));
-        return;
-      }
-      const codes = Object.keys(incoming);
-      const dup = codes.filter((c) => overrides[c]);
-      const msg = t(lang,
-        `将导入 ${codes.length} 篇本地文档${dup.length ? `，其中 ${dup.length} 篇与现有重复并将被覆盖` : ""}。确定吗？`,
-        `로컬 문서 ${codes.length}개를 가져옵니다${dup.length ? ` (${dup.length}개 중복, 덮어씀)` : ""}. 계속하시겠습니까?`,
-        `Import ${codes.length} local docs${dup.length ? `, ${dup.length} duplicates will be overwritten` : ""}?`);
-      if (!window.confirm(msg)) return;
-      const next = { ...overrides, ...incoming };
-      if (!saveLs(OVERRIDE_KEY, next)) {
-        notify(t(lang, "导入失败：本地存储写入失败", "가져오기 실패: 로컬 저장소 쓰기 실패", "Import failed: storage write failed"));
-        return;
-      }
-      setOverrides(next);
-      notify(t(lang, `已导入 ${codes.length} 篇文档（本地）`, `문서 ${codes.length}개 가져오기 완료 (로컬)`, `Imported ${codes.length} docs (local)`));
-    });
-  };
-  const resetEdit = (code) => {
+  /* Revert to the original: remove the shared copy too, so everyone sees
+     the original again; say so honestly if the shared delete fails. */
+  const resetEdit = async (code) => {
     setOverrides((prev) => {
       const next = { ...prev };
       delete next[code];
@@ -4967,7 +4999,16 @@ export default function MiryangAutoOpsPortal() {
       return next;
     });
     setEditItem(null);
-    notify(t(lang, "已恢复为原始版本", "원본으로 되돌렸습니다", "Reverted to original"));
+    let r;
+    try { r = await deleteSharedDoc(code); }
+    catch (e) { r = { ok: false }; }
+    if (r.ok) {
+      if (r.overrides) setSharedOverrides(r.overrides);
+      else setSharedOverrides((prev) => { const n = { ...prev }; delete n[code]; return n; });
+      notify(t(lang, "已恢复为原始版本（所有人可见）", "원본으로 되돌렸습니다 (모두에게 적용)", "Reverted to original (visible to everyone)"));
+    } else {
+      notify(t(lang, "本机已恢复原始版本，但共享删除失败，其他人仍能看到修改版", "이 기기는 원본으로 되돌렸지만 공유 삭제에 실패해 다른 사람은 수정본이 보입니다", "Reverted on this device, but shared delete failed — others still see the edited version"));
+    }
   };
 
   const notify = (msg) => {
@@ -4979,11 +5020,12 @@ export default function MiryangAutoOpsPortal() {
     const q = query.trim().toLowerCase();
     return allItems.filter((x) => {
       if (category !== "all" && x.category !== category) return false;
+      if (centerFilter !== "all" && centerKeyOf(x) !== centerFilter) return false;
       if (!q) return true;
       const hay = [x.code, x.titleKo, x.titleZh, x.titleEn || "", x.descKo, x.descZh, x.descEn || "", ...(x.tags || [])].join(" ").toLowerCase();
       return hay.includes(q);
     });
-  }, [category, query, allItems]);
+  }, [category, centerFilter, query, allItems]);
 
   const changeCategory = (key) => {
     setCategory(key);
@@ -4999,6 +5041,8 @@ export default function MiryangAutoOpsPortal() {
           setLang={setLang}
           category={category}
           setCategory={changeCategory}
+          centerFilter={centerFilter}
+          setCenterFilter={setCenterFilter}
           query={query}
           setQuery={setQuery}
           items={items}
@@ -5011,18 +5055,6 @@ export default function MiryangAutoOpsPortal() {
           favs={favs}
           onToggleFav={toggleFav}
           onNewDoc={() => setEditItem({ item: null, isNew: true })}
-          onExportBackup={exportBackup}
-          onImportBackup={importBackup}
-          sharedStatus={sharedStatus}
-          sharedUpdatedAt={sharedUpdatedAt}
-          onRefreshShared={async () => {
-            const st = await refreshShared();
-            notify(st === "online"
-              ? t(lang, "已刷新共享文档", "공유 문서를 새로고침했습니다", "Shared docs refreshed")
-              : st === "unconfigured"
-                ? t(lang, "共享空间未启用（Netlify 未设置 SOP_EDIT_CODE）", "공유 공간 미설정 (SOP_EDIT_CODE 필요)", "Shared space not enabled (SOP_EDIT_CODE not set)")
-                : t(lang, "共享空间连接失败，当前显示本地缓存", "공유 공간 연결 실패, 로컬 캐시 표시 중", "Shared space unreachable — showing local cache"));
-          }}
         />
       ) : (
         simItem && simItem.code === "WDL07" ? (
