@@ -38,20 +38,27 @@ import { motion, AnimatePresence } from "framer-motion";
 
 /* ---------------- i18n helper ---------------- */
 function t(lang, zh, ko, en) {
-  if (lang === "zh") return zh;
+  if (lang === "zh" || lang === "both") return zh;
   if (lang === "ko") return ko;
   return en || ko;
+}
+/* Bilingual label: zh on first line, ko second (used by flow nodes). */
+function biTitle(lang, zh, ko) {
+  if (lang === "both" && zh && ko && zh !== ko) return [zh, ko];
+  return [t(lang, zh || ko, ko, ko)];
 }
 
 const languages = [
   { key: "ko", label: "한국어", short: "한" },
   { key: "zh", label: "中文", short: "中" },
   { key: "en", label: "English", short: "EN" },
+  { key: "both", label: "中文+한국어", short: "双语" },
 ];
 
 /* ---------------- categories ---------------- */
 const categories = [
   { key: "all", ko: "전체", zh: "全部", en: "All", icon: Home },
+  { key: "overall", ko: "전체 업무 프로세스", zh: "整体业务流程", en: "Overall Process", icon: ClipboardList },
   { key: "inbound", ko: "입고관리", zh: "入库管理", en: "Inbound", icon: Package },
   { key: "inventory", ko: "재고관리", zh: "库存管理", en: "Inventory", icon: Database },
   { key: "outbound", ko: "출고관리", zh: "出库管理", en: "Outbound", icon: Truck },
@@ -90,6 +97,57 @@ function wmsSteps(menu, screen, actions) {
 
 /* ---------------- SOP data ---------------- */
 const sopItems = [
+  /* ===== 전체 업무 프로세스: 자싱공장 ===== */
+  {
+    code: "JX01",
+    titleKo: "자싱공장 완제품 생산 및 CDC 출고 프로세스",
+    titleZh: "嘉兴工厂成品生产及CDC出库全流程",
+    category: "overall",
+    centerKo: "자싱공장 (삼양식품)",
+    centerZh: "嘉兴工厂（三养食品）",
+    revised: "2026.12.29",
+    scopeKo: "자싱공장 완제품 생산부터 자싱 CDC 출고까지 전체 업무 흐름. SAP / MES / WMS / WCS 연계.",
+    scopeZh: "嘉兴工厂成品生产至嘉兴CDC出库的整体业务流程，涉及 SAP / MES / WMS / WCS。",
+    descKo: "상해법인 PO부터 CDC 운송까지 단계별 시스템과 담당 업무 확인용 전체 프로세스. 세부 규칙은 현장 확인 후 편집 가능.",
+    descZh: "从上海法人PO到CDC运输的整体流程，用于确认各阶段系统与负责业务；具体规则经现场确认后可编辑。",
+    cautionKo: "품질검수 기간은 예시이며 실제 출고 가능 시점은 품질검수 결과에 따름. 동결재고는 정상 출고 할당 불가.",
+    cautionZh: "质量检验周期为示例，实际放行以质量检验结果为准；冻结库存不可进行正常出库分配。",
+    tags: ["자싱공장", "CDC", "전체 프로세스", "嘉兴工厂"],
+    qcTimeline: [
+      { date: "12/21", day: "D+0", zh: "生产完成、冻结库存", ko: "생산 완료 및 동결재고" },
+      { date: "12/22", day: "D+1", zh: "质量检验中", ko: "품질검수 진행" },
+      { date: "12/23", day: "D+2", zh: "质量检验中", ko: "품질검수 진행" },
+      { date: "12/24", day: "D+3", zh: "预计质检放行", ko: "품질검수 완료 예정" },
+    ],
+    stateChainZh: "生产完成 → 冻结库存 → 质量检验 → 可用库存 → 已分配库存 → 出库作业 → 出库完成",
+    stateChainKo: "생산 완료 → 동결재고 → 품질검수 → 가용재고 → 할당재고 → 출고작업 → 출고완료",
+    steps: [
+      { ko: "PO 생성", zh: "PO生成", sys: "SAP", dko: "상해법인에서 구매 수요를 기준으로 PO를 생성하여 자싱공장에 구매 요청.", dzh: "上海三养食品法人根据采购需求生成PO，向嘉兴工厂下达采购订单。" },
+      { ko: "SO 생성", zh: "SO生成", sys: "SAP", dko: "상해법인 PO를 기준으로 자싱공장 SO 생성 및 생산·납품 업무 진행.", dzh: "嘉兴工厂根据上海法人PO生成对应SO，作为后续生产及交货业务的依据。" },
+      { ko: "완제품 생산", zh: "成品生产", sys: "MES", dko: "생산계획에 따라 완제품 생산 및 품목, LOT, 제조일자 등 생산실적 정보 생성.", dzh: "嘉兴工厂根据生产计划进行成品生产，生成生产实绩及相关商品、批次、生产日期信息。" },
+      { ko: "자동창고 입고", zh: "自动化仓库入库", sys: "WMS/WCS", dko: "생산 완료된 완제품 PLT를 자동창고로 이송하여 입고 및 로케이션 적치 진행.", dzh: "生产完成的成品托盘进入自动化仓库，通过自动化设备完成搬运及货位存储。" },
+      { ko: "동결재고", zh: "冻结库存", sys: "품질검수", dko: "생산 완료 후 품질검수 단계로 전환하며, 품질검수 중인 재고는 동결재고로 관리. 정상 출고 할당 불가.", dzh: "生产完成后进入质量检验阶段，库存处于冻结状态，不能作为正常销售出库的可用库存进行分配。" },
+      { ko: "품질검수", zh: "质量检验", sys: "품질검수", dko: "약 3일간 품질검수 진행. 실제 출고 가능 시점은 품질검수 결과에 따름.", dzh: "质量检验周期约3天，实际放行时间以质量部门检验结果为准。" },
+      { ko: "품질검수 완료", zh: "质检合格", sys: "품질검수", dko: "품질검수 적합 판정 후 재고 출고 가능 처리.", dzh: "质量检验合格后进行库存放行处理。" },
+      { ko: "가용재고 전환", zh: "可用库存转换", sys: "WMS", dko: "동결재고를 가용재고로 전환하여 정상 출고 할당 가능.", dzh: "冻结库存转换为可用库存，可进行后续正常出库分配。" },
+      { ko: "납품문서 생성", zh: "DO生成", sys: "SAP", dko: "납품 요청에 따라 DO를 생성하여 출고 업무 진행.", dzh: "根据交货需求生成DO，作为后续出库作业依据。" },
+      { ko: "납품분할", zh: "交货单拆分", sys: "SAP", dko: "운송 수요 및 차량 적재 가능 수량에 따라 원 납품문서(대DO)를 분할 납품문서(소DO)로 분할.", dzh: "根据实际运输需求及车辆装载能力，将原始DO（大DO）拆分为多个分割DO（小DO）。" },
+      { ko: "배차", zh: "车辆调度", sys: "WMS", dko: "분할 납품문서, 출고 수량 및 차량 정보를 기준으로 배차계획 수립.", dzh: "根据拆分后的DO、出库数量及车辆信息制定车辆调度计划。" },
+      { ko: "WAVE 할당", zh: "WAVE分配", sys: "WMS", dko: "배차계획 및 재고 할당 기준에 따라 WAVE 할당 및 출고 대상 PLT 확정.", dzh: "根据车辆调度计划及库存分配规则进行WAVE分配，确定出库目标托盘。" },
+      { ko: "출고지시", zh: "出库指示", sys: "WMS→WCS", dko: "WMS 출고지시 후 WCS로 출고 작업 정보 전송.", dzh: "执行出库指示，将出库作业任务传输至WCS。" },
+      { ko: "선피킹", zh: "预拣选", sys: "WCS", dko: "출고 대상 PLT를 사전 반출하여 지정 출고 위치로 이송 및 차량 대기시간 최소화.", dzh: "提前取出目标托盘并输送至指定出库位置，减少车辆等待时间。" },
+      { ko: "출고검수", zh: "出库检验", sys: "WMS", dko: "실물 PLT와 시스템 정보를 대조하여 품목코드, PLT ID, 제조일자, LOT 및 BOX 수량 확인.", dzh: "核对实物与系统信息，包括商品编码、托盘ID、生产日期、批次及BOX数量。" },
+      { ko: "상차", zh: "装车", sys: "현장", dko: "출고검수 완료 후 지게차를 이용하여 지정 차량에 완제품 PLT 상차.", dzh: "完成出库检验后，由叉车将成品托盘装载至指定车辆。" },
+      { ko: "출고완료", zh: "出库完成", sys: "WMS", dko: "실제 상차 수량 확인 및 시스템 출고 완료 처리.", dzh: "确认实际装车数量，完成系统出库处理。" },
+      { ko: "CDC 운송", zh: "CDC运输", sys: "현장", dko: "자싱공장 출고 완료 후 완제품을 자싱 CDC 창고로 운송.", dzh: "车辆从嘉兴工厂出发，将成品运输至嘉兴CDC仓库。" },
+      { ko: "품질검수 미완료", zh: "质量检验未完成", sys: "품질검수", exc: true, excFor: 6, dko: "동결재고 유지 및 품질검수 완료 대기.", dzh: "维持冻结库存，等待质量检验完成。" },
+      { ko: "품질검수 부적합", zh: "质量检验不合格", sys: "품질검수", exc: true, excFor: 7, dko: "정상 출고 제한 및 품질 담당부서 처리 대기.", dzh: "禁止正常出库，等待质量部门处理。" },
+      { ko: "가용재고 부족", zh: "可用库存不足", sys: "WMS", exc: true, excFor: 8, dko: "가용재고 및 오더 수량 확인 후 출고계획 조정.", dzh: "确认库存及订单数量，调整出库计划。" },
+      { ko: "WAVE 할당 실패", zh: "WAVE分配失败", sys: "WMS", exc: true, excFor: 12, dko: "재고 상태, 오더 및 할당 조건 확인 후 재할당.", dzh: "检查库存状态、订单及分配条件，处理后重新分配。" },
+      { ko: "출고검수 불일치", zh: "出库检验不一致", sys: "WMS", exc: true, excFor: 15, dko: "상차 중단 후 PLT ID, 품목, 제조일자 및 수량 재확인.", dzh: "暂停装车，重新核对托盘ID、商品、生产日期及数量。" },
+      { ko: "상차 수량 불일치", zh: "装车数量不一致", sys: "WMS", exc: true, excFor: 17, dko: "출고완료 처리 중단 및 실제 상차 수량 재확인.", dzh: "暂停出库完成处理，核对实际装载数量。" },
+    ],
+  },
   /* ===== 입고관리 ===== */
   {
     code: "GR01",
@@ -1365,11 +1423,17 @@ function loadLs(key, fallback) {
     return fallback;
   }
 }
+/* Returns true only when the write actually landed. Callers must surface
+   a failure instead of claiming success (quota / private mode). */
 function saveLs(key, value) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
-  } catch (e) {}
+    return window.localStorage.getItem(key) !== null;
+  } catch (e) {
+    return false;
+  }
 }
+const DRAFT_KEY_PREFIX = "sop-draft-v1-";
 function defaultSysFor(item) {
   return item && item.category === "system" ? "SAP" : "WMS";
 }
@@ -1393,6 +1457,10 @@ function cleanStep(s) {
     sys: (s.sys || "").trim(),
     caution: !!s.caution,
     exc: !!s.exc,
+    excFor: s.exc && Number.isFinite(s.excFor) ? s.excFor : null,
+    img: s.img || "",
+    noteKo: (s.noteKo || "").trim(),
+    noteZh: (s.noteZh || "").trim(),
   };
 }
 function nextUserCode(allItems) {
@@ -1483,36 +1551,64 @@ function parseFlowText(text, item) {
   const sysOf = (seg, def) => {
     const m = /(WMS|WCS|RCP|SAP|MES)/i.exec(seg);
     if (m) return m[1].toUpperCase();
-    if (/현장/.test(seg)) return "현장";
+    if (/품질|质检|质量检验|冻结|동결/.test(seg)) return "품질검수";
+    if (/현장|现场|装车|상차/.test(seg)) return "현장";
     if (/관리자/.test(seg)) return "관리자";
     return def;
   };
-  const chunks = []; // { text, sys }
+  const hasKo = (v) => /[가-힣]/.test(v);
+  const hasZh = (v) => /[\u4e00-\u9fff]/.test(v);
+  /* "中文 / 한국어" or "한국어 / 中文" inside one step stays one step. */
+  const splitBi = (v) => {
+    const parts = v.split(/\s*[/|]\s*/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 2 && hasZh(parts[0]) !== hasZh(parts[1]) && (hasKo(parts[0]) || hasKo(parts[1]))) {
+      return hasZh(parts[0]) && !hasKo(parts[0])
+        ? { zh: parts[0], ko: parts[1] }
+        : { ko: parts[0], zh: parts[1] };
+    }
+    return hasKo(v) && !hasZh(v) ? { ko: v, zh: "" } : { zh: v, ko: "" };
+  };
+  const chunks = [];
   const pushChunk = (c, def) => {
-    let v = c.trim().replace(/^(\d+[.)、]|[①②③④⑤⑥⑦⑧⑨⑩]|첫째|둘째|셋째|넷째|다섯째)\s*/, "");
+    let v = c.trim()
+      .replace(/^(STEP\s*)?\d+\s*[.)、:：-]\s*/i, "")
+      .replace(/^[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]\s*/, "")
+      .replace(/^(첫째|둘째|셋째|넷째|다섯째)[,，]?\s*/, "")
+      .replace(/^[-*•]\s*/, "");
     if (!v) return;
     const sys = sysOf(v, def);
-    v = v.replace(/^(WMS|WCS|RCP|SAP|MES)\s*[-–:]\s*/i, "");
+    v = v.replace(/^(WMS|WCS|RCP|SAP|MES)\s*[-–:]\s*/i, "").trim();
     if (v) chunks.push({ text: v, sys });
   };
   const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  /* First line is the title when more lines follow and it has no separator. */
+  let title = null;
+  if (lines.length > 1 && !/[>→]/.test(lines[0]) && !/^\d+[.)、]/.test(lines[0])) {
+    title = splitBi(lines[0].replace(/^(제목|标题)\s*[:：]\s*/, ""));
+    lines.shift();
+  }
   lines.forEach((line) => {
-    if (line.includes(">")) {
+    if (/[>→]/.test(line)) {
       const m = /^(WMS|WCS|RCP|SAP|MES)\s*[-–:]/i.exec(line);
       const lineDef = m ? m[1].toUpperCase() : defSys;
-      line.split(">").forEach((seg) => pushChunk(seg, lineDef));
+      line.split(/\s*(?:>|→|->)\s*/).forEach((seg) => pushChunk(seg, lineDef));
     } else {
       line
-        .split(/(?<=[.。!?\n])\s+|\s+다음\s+|\s+그\s*다음\s+|\s+그리고\s+/)
+        .split(/(?<=[.。!?])\s+|\s+다음\s+|\s+그\s*다음\s+|\s+그리고\s+/)
         .map((p) => p.trim())
         .filter(Boolean)
         .forEach((p) => pushChunk(p, defSys));
     }
   });
-  return chunks.map(({ text: c, sys }) => {
-    const title = c.length > 24 ? c.slice(0, 24) + "…" : c;
-    return { ko: title, zh: title, dko: c, dzh: c, sys, caution: false, exc: false };
+  const steps = chunks.map(({ text: c, sys }) => {
+    const bi = splitBi(c);
+    const short = (v) => (v && v.length > 24 ? v.slice(0, 24) + "…" : v || "");
+    return {
+      ko: short(bi.ko) || short(bi.zh), zh: short(bi.zh) || short(bi.ko),
+      dko: bi.ko || "", dzh: bi.zh || "", sys, caution: false, exc: false, excFor: null,
+    };
   });
+  return { title, steps };
 }
 
 /* Shared flowchart node (detail view + edit view). Caution = red + ⚠ (PR Desk),
@@ -1520,12 +1616,19 @@ function parseFlowText(text, item) {
    num: display number (defaults to i+1); compact: full-width node for the
    exception column; excColumn: node already sits in the 예외 column, so the
    in-node 예외 chip is redundant and hidden. */
+const SYS_COLORS = {
+  SAP: "#2563EB", MES: "#7C3AED", WMS: "#16A34A", WCS: "#0891B2",
+  "WMS/WCS": "#0D9488", "WMS→WCS": "#0D9488",
+  "품질검수": "#EA580C", "현장": "#64748B", RCP: "#9333EA", "관리자": "#475569",
+};
+function sysColor(sys) { return SYS_COLORS[sys] || "#94A3B8"; }
 function FlowStepNode({ lang, s, i, num, compact, excColumn, selected, item, onClick }) {
   const sys = stepSys(s, item);
+  const accent = s.exc ? "#DC2626" : sysColor(sys);
   const style = s.caution
     ? "border-red-300 bg-red-50 shadow-sm"
     : s.exc
-      ? "border-dashed border-amber-400 bg-amber-50/60"
+      ? "border-dashed border-red-300 bg-red-50/60"
       : selected
         ? "border-[#232C3D] bg-slate-50 shadow-sm"
         : "border-slate-200 bg-white hover:border-slate-300";
@@ -1534,6 +1637,7 @@ function FlowStepNode({ lang, s, i, num, compact, excColumn, selected, item, onC
       type="button"
       onClick={onClick}
       className={`relative rounded-xl border-2 px-4 py-3 text-center transition ${compact ? "w-full" : "w-72"} ${style}`}
+      style={{ boxShadow: `inset 4px 0 0 ${accent}` }}
     >
       {s.caution && (
         <span className="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white">
@@ -1548,8 +1652,10 @@ function FlowStepNode({ lang, s, i, num, compact, excColumn, selected, item, onC
           </span>
         ) : null}
       </p>
-      <p className="mt-0.5 text-sm font-black text-slate-800">{t(lang, s.zh || s.ko, s.ko, s.ko)}</p>
-      <p className="text-[11px] text-slate-400">{sys}</p>
+      {biTitle(lang, s.zh, s.ko).map((line, li) => (
+        <p key={li} className={`text-sm font-black text-slate-800 ${li === 0 ? "mt-0.5" : "text-xs text-slate-500"}`}>{line}</p>
+      ))}
+      <p className="mt-0.5 text-[11px] font-bold" style={{ color: accent }}>{sys}</p>
     </button>
   );
 }
@@ -1611,6 +1717,34 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
   const [stepIdx, setStepIdx] = useState(0);
   const [flowText, setFlowText] = useState("");
   const [linkFor, setLinkFor] = useState(null);
+  const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const draftKey = DRAFT_KEY_PREFIX + (isNew ? "new" : (item && item.code) || "new");
+  const [draftRestored, setDraftRestored] = useState(false);
+  /* Restore an autosaved draft once, only with the user's OK. */
+  useEffect(() => {
+    const saved = loadLs(draftKey, null);
+    if (saved && saved.draft && JSON.stringify(saved.draft) !== JSON.stringify(draft)) {
+      if (window.confirm(t(lang, "发现未保存的草稿，是否恢复继续编辑？", "저장되지 않은 임시본이 있습니다. 복원하여 계속 편집하시겠습니까?", "An unsaved draft was found. Restore it?"))) {
+        setDraft(saved.draft);
+        setDraftRestored(true);
+      } else {
+        try { window.localStorage.removeItem(draftKey); } catch (e) {}
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /* Autosave draft (local only) on every change. */
+  useEffect(() => {
+    const id = setTimeout(() => saveLs(draftKey, { draft, savedAt: Date.now() }), 600);
+    return () => clearTimeout(id);
+  }, [draft, draftKey]);
+  const clearDraft = () => { try { window.localStorage.removeItem(draftKey); } catch (e) {} };
+  const requestClose = () => {
+    const dirty = JSON.stringify(draft) !== JSON.stringify(isNew ? { ...blank, code: draft.code } : initDraft(item));
+    if (dirty && !window.confirm(t(lang, "有未保存的修改，确定放弃吗？（草稿已自动保存在本机）", "저장되지 않은 변경 사항이 있습니다. 포기하시겠습니까? (임시본은 이 기기에 자동 저장됨)", "Discard unsaved changes? (draft is autosaved on this device)"))) return;
+    onClose();
+  };
   const [relQuery, setRelQuery] = useState("");
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
   const setStep = (i, patch) =>
@@ -1633,19 +1767,43 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
   const labelCls = "mb-1.5 block text-xs font-bold text-slate-500";
 
   const doGenerate = () => {
-    const steps = parseFlowText(flowText, { category: draft.category });
+    const { title, steps } = parseFlowText(flowText, { category: draft.category });
     if (!steps.length) {
-      notify(t(lang, "请先在文本框里写一段流程描述", "절차 내용을 먼저 입력하세요", "Type the procedure first"));
+      setSaveError(t(lang, "请先在文本框里写一段流程描述", "절차 내용을 먼저 입력하세요", "Type the procedure first"));
       return;
     }
-    set({ steps });
+    if (draft.steps.length && !window.confirm(t(lang, "重新生成会覆盖现有步骤，确定吗？", "다시 생성하면 기존 단계를 덮어씁니다. 계속하시겠습니까?", "Regenerating overwrites existing steps. Continue?"))) return;
+    const patch = { steps };
+    if (title && (title.zh || title.ko)) {
+      if (title.zh && !draft.titleZh) patch.titleZh = title.zh;
+      if (title.ko && !draft.titleKo) patch.titleKo = title.ko;
+    }
+    set(patch);
     setStepIdx(0);
+    setSaveError("");
     notify(t(lang, `已生成 ${steps.length} 个步骤`, `${steps.length}개의 단계가 생성되었습니다`, `${steps.length} steps generated`));
   };
   const addStep = (exc) => {
-    const s = { ko: "", zh: "", dko: "", dzh: "", sys: defaultSysFor({ category: draft.category }), caution: false, exc: !!exc };
-    set({ steps: [...draft.steps, s] });
-    setStepIdx(draft.steps.length);
+    const curMainNum = draft.steps.slice(0, stepIdx + 1).filter((x) => !x.exc).length;
+    const s = { ko: "", zh: "", dko: "", dzh: "", sys: defaultSysFor({ category: draft.category }), caution: false, exc: !!exc, excFor: exc ? curMainNum || null : null };
+    if (exc || !draft.steps.length) {
+      set({ steps: [...draft.steps, s] });
+      setStepIdx(draft.steps.length);
+    } else {
+      /* Insert right after the selected step. */
+      const next = [...draft.steps];
+      next.splice(stepIdx + 1, 0, s);
+      set({ steps: next });
+      setStepIdx(stepIdx + 1);
+    }
+  };
+  const moveStep = (dir) => {
+    const j = stepIdx + dir;
+    if (j < 0 || j >= draft.steps.length) return;
+    const next = [...draft.steps];
+    [next[stepIdx], next[j]] = [next[j], next[stepIdx]];
+    set({ steps: next });
+    setStepIdx(j);
   };
   const delStep = () => {
     if (!cur) return;
@@ -1653,22 +1811,38 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
     setStepIdx(Math.max(0, stepIdx - 1));
   };
   const doSave = () => {
-    if (!draft.titleKo.trim()) {
-      notify(t(lang, "请先填写标题", "제목을 입력하세요", "Enter a title first"));
+    if (saving) return;
+    if (!draft.titleKo.trim() && !draft.titleZh.trim()) {
+      setSaveError(t(lang, "保存失败：请填写标题（中文或韩文至少一项）", "저장 실패: 제목을 입력하세요 (중국어 또는 한국어 중 하나)", "Save failed: enter a title (Chinese or Korean)"));
+      setTab("info");
       return;
     }
     if (!draft.steps.length) {
-      notify(t(lang, "至少需要一个步骤", "단계를 최소 1개 추가하세요", "Add at least one step"));
+      setSaveError(t(lang, "保存失败：至少需要一个步骤", "저장 실패: 단계를 최소 1개 추가하세요", "Save failed: add at least one step"));
+      setTab("steps");
       return;
     }
+    setSaving(true);
+    setSaveError("");
     const out = {
       ...item,
       ...draft,
+      titleKo: draft.titleKo.trim() || draft.titleZh.trim(),
+      titleZh: draft.titleZh.trim() || draft.titleKo.trim(),
       tags: draft.tags.filter((tg) => tg.trim()),
       steps: draft.steps.map(cleanStep),
       isNew: !!isNew,
     };
-    onSave(out);
+    /* onSave returns false when the local write failed: keep the modal
+       open with everything intact so the user can retry. */
+    const ok = onSave(out);
+    setSaving(false);
+    if (ok === false) {
+      setSaveError(t(lang, "保存失败：浏览器本地存储写入失败（可能空间不足）。内容已保留，请导出 JSON 备份后重试。", "저장 실패: 브라우저 로컬 저장소 쓰기 실패 (용량 부족 가능). 내용은 유지되며, JSON 백업 후 다시 시도하세요.", "Save failed: local storage write failed. Your content is kept — export a JSON backup and retry."));
+      return;
+    }
+    clearDraft();
+    onClose();
   };
   const linkPicker = (field) => {
     if (linkFor !== field) return null;
@@ -1708,8 +1882,8 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-3 md:p-6"
-      onClick={onClose}
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3 pb-16 md:p-6 md:pb-16"
+      onClick={requestClose}
     >
       <motion.div
         initial={{ opacity: 0, y: 16, scale: 0.99 }}
@@ -1732,7 +1906,7 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
                 {t(lang, "保存后仅保存在当前浏览器中，不会改动 PR Desk 或仓库。", "저장은 이 브라우저에만 저장되며 PR Desk나 저장소는 바뀌지 않습니다.", "Saved only in this browser — PR Desk and the repo are untouched.")}
               </p>
             </div>
-            <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:bg-slate-50">
+            <button onClick={requestClose} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:bg-slate-50">
               <X size={16} />
             </button>
           </div>
@@ -1878,6 +2052,12 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
                 <button type="button" onClick={delStep} disabled={!cur} className="flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-500 transition enabled:hover:bg-red-50 disabled:opacity-40">
                   <Trash2 size={14} /> {t(lang, "删除", "삭제", "Delete")}
                 </button>
+                <button type="button" onClick={() => moveStep(-1)} disabled={!cur || stepIdx === 0} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 transition enabled:hover:border-orange-200 enabled:hover:text-orange-600 disabled:opacity-40">
+                  ↑ {t(lang, "上移", "위로", "Up")}
+                </button>
+                <button type="button" onClick={() => moveStep(1)} disabled={!cur || stepIdx >= draft.steps.length - 1} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 transition enabled:hover:border-orange-200 enabled:hover:text-orange-600 disabled:opacity-40">
+                  ↓ {t(lang, "下移", "아래로", "Down")}
+                </button>
                 <span className="ml-auto text-xs text-slate-400">{t(lang, "点选步骤，在右侧编辑", "단계를 선택해 오른쪽에서 수정하세요", "Select a step to edit it on the right")}</span>
               </div>
               <div className="mt-4 grid gap-8 md:grid-cols-[1fr_320px]">
@@ -1938,6 +2118,21 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
                         />
                         <span className="font-bold">{t(lang, "标为例外步骤", "예외 단계로 표시", "Mark as exception step")}</span>
                       </label>
+                      {cur.exc && (
+                        <div className="mt-3">
+                          <label className={labelCls}>{t(lang, "关联主流程步骤", "연결 주 단계", "Linked main step")}</label>
+                          <select
+                            value={cur.excFor || ""}
+                            onChange={(e) => setStep(stepIdx, { excFor: e.target.value ? Number(e.target.value) : null })}
+                            className={inputCls}
+                          >
+                            <option value="">{t(lang, "未关联", "연결 없음", "None")}</option>
+                            {mainSteps.map(({ s: ms }, j) => (
+                              <option key={j} value={j + 1}>{String(j + 1).padStart(2, "0")} · {t(lang, ms.zh || ms.ko, ms.ko, ms.ko)}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div className="mt-4">
                         <label className={labelCls}>{t(lang, "标题（韩文）", "제목", "Title (KO)")}</label>
                         <input value={cur.ko} onChange={(e) => setStep(stepIdx, { ko: e.target.value })} className={inputCls} />
@@ -2111,22 +2306,35 @@ function SopEditModal({ lang, item, isNew, allItems, hasOverride, onClose, onSav
           )}
         </div>
 
-        {/* footer */}
-        <div className="flex items-center justify-between border-t border-slate-100 px-6 py-3.5">
-          <div>
-            {hasOverride && !isNew && (
-              <button type="button" onClick={() => onReset(draft.code)} className="text-xs font-bold text-slate-400 underline underline-offset-4 transition hover:text-red-500">
-                {t(lang, "恢复为原始版本", "원본으로 되돌리기", "Revert to original")}
+        {/* footer: sticky, with right/bottom safe spacing so the Netlify
+            "Powered by" badge (fixed bottom-right) cannot cover the buttons */}
+        <div className="shrink-0 border-t border-slate-100 px-6 pb-5 pt-3.5">
+          {saveError && (
+            <p className="mb-3 flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600">
+              <AlertCircle size={14} className="shrink-0" /> {saveError}
+            </p>
+          )}
+          <div className="flex items-center justify-between gap-3 pr-28 sm:pr-36">
+            <div className="flex items-center gap-3">
+              {hasOverride && !isNew && (
+                <button type="button" onClick={() => onReset(draft.code)} className="text-xs font-bold text-slate-400 underline underline-offset-4 transition hover:text-red-500">
+                  {t(lang, "恢复为原始版本", "원본으로 되돌리기", "Revert to original")}
+                </button>
+              )}
+              <span className="hidden text-[11px] text-slate-400 sm:inline">
+                {draftRestored
+                  ? t(lang, "已恢复草稿 · 本地保存", "임시본 복원됨 · 로컬 저장", "Draft restored · local save")
+                  : t(lang, "草稿自动保存在本机 · 本地保存", "임시본 자동 저장 (이 기기) · 로컬 저장", "Draft autosaved on this device · local save")}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={requestClose} className="rounded-lg bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-200">
+                {t(lang, "取消", "취소", "Cancel")}
               </button>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="rounded-lg bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-200">
-              {t(lang, "取消", "취소", "Cancel")}
-            </button>
-            <button type="button" onClick={doSave} className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-black text-white transition hover:bg-slate-700">
-              <Save size={14} /> {t(lang, "保存", "저장", "Save")}
-            </button>
+              <button type="button" onClick={doSave} disabled={saving} className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-black text-white transition hover:bg-slate-700 disabled:opacity-50">
+                <Save size={14} /> {saving ? t(lang, "保存中…", "저장 중…", "Saving…") : t(lang, "本地保存", "로컬 저장", "Save Locally")}
+              </button>
+            </div>
           </div>
         </div>
       </motion.div>
@@ -2249,7 +2457,7 @@ function SopDetailModal({ lang, item, allItems, favs, onToggleFav, onEdit, isEdi
                         {excSteps.map(({ s, i }, j) => (
                           <React.Fragment key={i}>
                             {j > 0 && <FlowArrow />}
-                            <FlowStepNode lang={lang} s={s} i={i} num={t(lang, `例外 ${String(j + 1).padStart(2, "0")}`, `예외 ${String(j + 1).padStart(2, "0")}`, `Exception ${String(j + 1).padStart(2, "0")}`)} compact excColumn selected={i === stepIdx} item={item} onClick={() => setStepIdx(i)} />
+                            <FlowStepNode lang={lang} s={s} i={i} num={t(lang, `例外 ${String(j + 1).padStart(2, "0")}${s.excFor ? ` · 关联步骤 ${String(s.excFor).padStart(2, "0")}` : ""}`, `예외 ${String(j + 1).padStart(2, "0")}${s.excFor ? ` · 연결 단계 ${String(s.excFor).padStart(2, "0")}` : ""}`, `Exception ${String(j + 1).padStart(2, "0")}`)} compact excColumn selected={i === stepIdx} item={item} onClick={() => setStepIdx(i)} />
                           </React.Fragment>
                         ))}
                       </div>
@@ -2263,9 +2471,19 @@ function SopDetailModal({ lang, item, allItems, favs, onToggleFav, onEdit, isEdi
                   </p>
                   <div className="mt-5 border-t border-slate-100 pt-4">
                     <p className="text-xs font-bold text-slate-400">{t(lang, "步骤说明", "단계 설명", "Step Description")}</p>
-                    <p className="mt-2 text-base font-black text-slate-900">{t(lang, cur.zh || cur.ko, cur.ko, cur.ko)}</p>
-                    <p className="mt-1 text-xs text-slate-400">{stepSys(cur, item)}</p>
-                    <p className="mt-3 text-sm leading-6 text-slate-600">{t(lang, cur.dzh || cur.dko, cur.dko, cur.dko)}</p>
+                    {biTitle(lang, cur.zh, cur.ko).map((line, li) => (
+                      <p key={li} className={li === 0 ? "mt-2 text-base font-black text-slate-900" : "text-sm font-bold text-slate-500"}>{line}</p>
+                    ))}
+                    <p className="mt-1 text-xs font-bold" style={{ color: sysColor(stepSys(cur, item)) }}>{stepSys(cur, item)}</p>
+                    {lang === "both" ? (
+                      <>
+                        {cur.dzh && <p className="mt-3 text-sm leading-6 text-slate-600">{cur.dzh}</p>}
+                        {cur.dko && <p className="mt-2 text-sm leading-6 text-slate-500">{cur.dko}</p>}
+                      </>
+                    ) : (
+                      <p className="mt-3 text-sm leading-6 text-slate-600">{t(lang, cur.dzh || cur.dko, cur.dko, cur.dko)}</p>
+                    )}
+                    {cur.img && <img src={cur.img} alt="" className="mt-3 w-full rounded-xl border border-slate-100" />}
                     {cur.caution && (
                       <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600">
                         <AlertTriangle size={13} /> {t(lang, "注意步骤：操作前请再次确认。", "주의 단계입니다. 처리 전에 다시 확인하세요.", "Caution step — double-check before acting.")}
@@ -2283,6 +2501,44 @@ function SopDetailModal({ lang, item, allItems, favs, onToggleFav, onEdit, isEdi
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+
+            {tab === "steps" && item.qcTimeline && (
+              <div className="mx-auto mt-8 max-w-3xl">
+                <p className="text-sm font-black text-slate-800">{t(lang, "质量检验时间轴（以 2026-12-21 首次生产为例）", "품질검수 타임라인 (2026-12-21 첫 생산 예시)", "QC Timeline (example: first production 2026-12-21)")}</p>
+                <div className="mt-3 overflow-hidden rounded-xl border border-orange-100">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-orange-50 text-left text-xs font-black text-orange-700">
+                        <th className="px-4 py-2.5">{t(lang, "日期", "일자", "Date")}</th>
+                        <th className="px-4 py-2.5">{t(lang, "阶段", "단계", "Stage")}</th>
+                        <th className="px-4 py-2.5">{t(lang, "中文", "중국어", "Chinese")}</th>
+                        <th className="px-4 py-2.5">{t(lang, "韩语", "한국어", "Korean")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {item.qcTimeline.map((r, ri) => (
+                        <tr key={ri} className="border-t border-orange-50">
+                          <td className="px-4 py-2.5 font-bold text-slate-700">{r.date}</td>
+                          <td className="px-4 py-2.5 font-black text-orange-600">{r.day}</td>
+                          <td className="px-4 py-2.5 text-slate-600">{r.zh}</td>
+                          <td className="px-4 py-2.5 text-slate-600">{r.ko}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-xs leading-5 text-slate-400">
+                  {t(lang, "以上为时间示例，不代表所有库存均在 D+3 自动解冻，实际放行以质量检验结果为准。", "위 일정은 예시이며, 모든 재고가 D+3에 자동 해제되는 것은 아님. 실제 출고 가능 시점은 품질검수 결과에 따름.", "Example only — stock is not auto-released on D+3; release follows QC results.")}
+                </p>
+                {(item.stateChainZh || item.stateChainKo) && (
+                  <div className="mt-4 rounded-xl bg-slate-50 p-4">
+                    <p className="text-xs font-black text-slate-500">{t(lang, "库存状态变化", "재고 상태 변화", "Inventory State Chain")}</p>
+                    {lang !== "ko" && item.stateChainZh && <p className="mt-1.5 text-sm font-bold leading-6 text-slate-700">{item.stateChainZh}</p>}
+                    {lang !== "zh" && item.stateChainKo && <p className="mt-1 text-sm font-bold leading-6 text-slate-500">{item.stateChainKo}</p>}
+                  </div>
+                )}
               </div>
             )}
 
@@ -4177,7 +4433,7 @@ function Simulator({ lang, onBack, notify }) {
 }
 
 /* ---------------- portal view ---------------- */
-function PortalView({ lang, setLang, category, setCategory, query, setQuery, items, allItems, selected, setSelected, onOpenDetail, onOpenSimulator, notify, favs, onToggleFav, onNewDoc }) {
+function PortalView({ lang, setLang, category, setCategory, query, setQuery, items, allItems, selected, setSelected, onOpenDetail, onOpenSimulator, notify, favs, onToggleFav, onNewDoc, onExportBackup, onImportBackup }) {
   const counts = useMemo(() => {
     const c = {};
     (allItems || []).forEach((x) => { c[x.category] = (c[x.category] || 0) + 1; });
@@ -4225,6 +4481,13 @@ function PortalView({ lang, setLang, category, setCategory, query, setQuery, ite
                     </div>
                   )}
                 </div>
+                <button onClick={onExportBackup} title={t(lang, "导出本地文档 JSON 备份", "로컬 문서 JSON 백업 내보내기", "Export local docs JSON backup")} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-600 transition hover:border-orange-200 hover:text-orange-600">
+                  {t(lang, "备份", "백업", "Backup")}
+                </button>
+                <label title={t(lang, "导入 JSON 备份恢复", "JSON 백업 가져오기", "Import JSON backup")} className="cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-600 transition hover:border-orange-200 hover:text-orange-600">
+                  {t(lang, "恢复", "복원", "Restore")}
+                  <input type="file" accept="application/json" className="hidden" onChange={(e) => { onImportBackup(e.target.files && e.target.files[0]); e.target.value = ""; }} />
+                </label>
                 <button onClick={onNewDoc} className="rounded-lg border px-3.5 py-2 text-sm font-black transition hover:bg-orange-50" style={{ borderColor: ORANGE, color: ORANGE }}>
                   {t(lang, "登记文档", "문서 등록", "New Document")}
                 </button>
@@ -4391,17 +4654,54 @@ export default function MiryangAutoOpsPortal() {
     });
   };
   const saveEdit = (edited) => {
-    setOverrides((prev) => {
-      const next = { ...prev, [edited.code]: edited };
-      saveLs(OVERRIDE_KEY, next);
-      return next;
-    });
+    const next = { ...overrides, [edited.code]: edited };
+    if (!saveLs(OVERRIDE_KEY, next)) return false;
+    setOverrides(next);
     setEditItem(null);
     if (edited.isNew) {
       setCategory(edited.category);
       setSelected(edited);
     }
-    notify(t(lang, "已保存（仅当前浏览器）", "저장되었습니다 (이 브라우저만)", "Saved (this browser only)"));
+    notify(t(lang, "保存成功（本地保存，仅当前浏览器）", "저장 완료 (로컬 저장, 이 브라우저만)", "Saved locally (this browser only)"));
+    return true;
+  };
+  /* JSON backup: export local overrides / import with duplicate check. */
+  const exportBackup = () => {
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), overrides }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "sop-portal-backup.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const importBackup = (file) => {
+    if (!file) return;
+    file.text().then((txt) => {
+      let data;
+      try { data = JSON.parse(txt); } catch (e) {
+        notify(t(lang, "导入失败：不是有效的 JSON 文件", "가져오기 실패: 유효한 JSON 파일이 아닙니다", "Import failed: not valid JSON"));
+        return;
+      }
+      const incoming = data && data.overrides ? data.overrides : data;
+      if (!incoming || typeof incoming !== "object") {
+        notify(t(lang, "导入失败：文件格式不正确", "가져오기 실패: 파일 형식이 올바르지 않습니다", "Import failed: bad format"));
+        return;
+      }
+      const codes = Object.keys(incoming);
+      const dup = codes.filter((c) => overrides[c]);
+      const msg = t(lang,
+        `将导入 ${codes.length} 篇本地文档${dup.length ? `，其中 ${dup.length} 篇与现有重复并将被覆盖` : ""}。确定吗？`,
+        `로컬 문서 ${codes.length}개를 가져옵니다${dup.length ? ` (${dup.length}개 중복, 덮어씀)` : ""}. 계속하시겠습니까?`,
+        `Import ${codes.length} local docs${dup.length ? `, ${dup.length} duplicates will be overwritten` : ""}?`);
+      if (!window.confirm(msg)) return;
+      const next = { ...overrides, ...incoming };
+      if (!saveLs(OVERRIDE_KEY, next)) {
+        notify(t(lang, "导入失败：本地存储写入失败", "가져오기 실패: 로컬 저장소 쓰기 실패", "Import failed: storage write failed"));
+        return;
+      }
+      setOverrides(next);
+      notify(t(lang, `已导入 ${codes.length} 篇文档（本地）`, `문서 ${codes.length}개 가져오기 완료 (로컬)`, `Imported ${codes.length} docs (local)`));
+    });
   };
   const resetEdit = (code) => {
     setOverrides((prev) => {
@@ -4455,6 +4755,8 @@ export default function MiryangAutoOpsPortal() {
           favs={favs}
           onToggleFav={toggleFav}
           onNewDoc={() => setEditItem({ item: null, isNew: true })}
+          onExportBackup={exportBackup}
+          onImportBackup={importBackup}
         />
       ) : (
         simItem && simItem.code === "WDL07" ? (
@@ -4504,7 +4806,7 @@ export default function MiryangAutoOpsPortal() {
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
-            className="fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-xl"
+            className="fixed bottom-6 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-xl"
           >
             <CheckCircle2 size={15} className="text-emerald-400" />
             {toast}
