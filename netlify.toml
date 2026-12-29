@@ -1,0 +1,9 @@
+# Shared publishing (Netlify Functions + Blobs). Build command/publish dir
+# stay as configured in the Netlify dashboard; this file only wires the API.
+[build]
+  functions = "netlify/functions"
+
+[[redirects]]
+  from = "/api/docs"
+  to = "/.netlify/functions/docs"
+  status = 200
